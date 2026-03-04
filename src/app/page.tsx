@@ -1,65 +1,198 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import { Venue, ViewMode, FilterState } from "@/types";
+import { fetchVenues, fetchVenueMeta } from "@/data/venues";
+import { Header } from "@/components/header";
+import { FilterBar } from "@/components/filter-bar";
+import { VenueLayout } from "@/components/venue-layout";
+import { VenueList } from "@/components/venue-list";
+
+const PAGE_SIZE = 20;
+
+const VenueMap = dynamic(
+  () => import("@/components/venue-map").then((m) => m.VenueMap),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="w-full h-full flex items-center justify-center bg-gray-100 text-gray-400">
+        Loading map…
+      </div>
+    ),
+  }
+);
+
+function HomeContent() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  const [venues, setVenues] = useState<Venue[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [filters, setFilters] = useState<FilterState>({
+    city: searchParams.get("city") ?? "",
+    tag: searchParams.get("tag") ?? "",
+  });
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [selectedVenueId, setSelectedVenueId] = useState<number | null>(null);
+  const [cities, setCities] = useState<string[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+
+  const offsetRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+
+  const hasMore = venues.length < total;
+
+  // Sync filters → URL search params and reset selection
+  const handleFilterChange = useCallback(
+    (newFilters: FilterState) => {
+      setSelectedVenueId(null);
+      setFilters(newFilters);
+      const params = new URLSearchParams();
+      if (newFilters.city) params.set("city", newFilters.city);
+      if (newFilters.tag) params.set("tag", newFilters.tag);
+      const qs = params.toString();
+      router.replace(qs ? `?${qs}` : "/", { scroll: false });
+    },
+    [router]
+  );
+
+  // Fetch meta (cities/tags for dropdowns) once on mount
+  useEffect(() => {
+    fetchVenueMeta()
+      .then(({ cities, tags }) => {
+        setCities(cities);
+        setTags(tags);
+      })
+      .catch(() => {
+        /* dropdowns will just be empty */
+      });
+  }, []);
+
+  // Fetch first page of venues (and refetch when filters change)
+  useEffect(() => {
+    let cancelled = false;
+    offsetRef.current = 0;
+
+    fetchVenues(0, PAGE_SIZE, filters.city || undefined, filters.tag || undefined)
+      .then(({ venues, total }) => {
+        if (cancelled) return;
+        setVenues(venues);
+        setTotal(total);
+        offsetRef.current = venues.length;
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [filters]);
+
+  const loadMore = useCallback(() => {
+    if (loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+
+    fetchVenues(
+      offsetRef.current,
+      PAGE_SIZE,
+      filters.city || undefined,
+      filters.tag || undefined,
+    )
+      .then(({ venues: newVenues, total: newTotal }) => {
+        setVenues((prev) => [...prev, ...newVenues]);
+        setTotal(newTotal);
+        offsetRef.current += newVenues.length;
+      })
+      .finally(() => {
+        loadingMoreRef.current = false;
+      });
+  }, [filters]);
+
+  const handleSelectVenue = useCallback((venue: Venue | null) => {
+    setSelectedVenueId(venue ? venue.id : null);
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="h-screen flex flex-col">
+        <Header />
+        <div className="flex-1 flex items-center justify-center text-gray-400">
+          Loading venues…
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="h-screen flex flex-col">
+        <Header />
+        <div className="flex-1 flex items-center justify-center text-red-500">
+          Failed to load venues: {error}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+    <div className="h-screen flex flex-col">
+      <Header />
+      <VenueLayout
+        filterBar={
+          <FilterBar
+            filters={filters}
+            onFilterChange={handleFilterChange}
+            cities={cities}
+            tags={tags}
+          />
+        }
+        listPanel={
+          <VenueList
+            venues={venues}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            selectedVenueId={selectedVenueId}
+            onSelectVenue={handleSelectVenue}
+            hasMore={hasMore}
+            onLoadMore={loadMore}
+          />
+        }
+        mapPanel={
+          <VenueMap
+            venues={venues}
+            selectedVenueId={selectedVenueId}
+            onSelectVenue={handleSelectVenue}
+          />
+        }
+      />
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="h-screen flex flex-col">
+          <Header />
+          <div className="flex-1 flex items-center justify-center text-gray-400">
+            Loading venues…
+          </div>
+        </div>
+      }
+    >
+      <HomeContent />
+    </Suspense>
   );
 }
